@@ -705,8 +705,20 @@ async function applyBrowsingSpeechModel(modelOptionId: string) {
       if (kokoroClearingModelId.value.trim())
         return
       speechStore.resumeKokoroBrowseAfterClear(resolvedModel)
-      if (kokoroQuantDownloaded.value[resolvedModel] === true)
+      if (kokoroQuantDownloaded.value[resolvedModel] !== true) {
+        const downloaded = await isKokoroSpeechModelDownloaded(resolvedModel)
+        if (downloaded) {
+          kokoroQuantDownloaded.value = {
+            ...kokoroQuantDownloaded.value,
+            [resolvedModel]: true,
+          }
+        }
+      }
+      if (kokoroQuantDownloaded.value[resolvedModel] === true) {
+        if (browsingSpeechModelId.value.trim() !== resolvedModel)
+          return
         await speechStore.loadVoicesForProvider(voiceProviderId, resolvedModel)
+      }
       return
     }
 
