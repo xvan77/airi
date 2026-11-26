@@ -29,7 +29,7 @@ withDefaults(defineProps<{
 const speechStore = useSpeechStore()
 const airiCardStore = useAiriCardStore()
 
-const { activeSpeechProvider, activeSpeechModel, activeSpeechVoiceId } = storeToRefs(speechStore)
+const { activeSpeechProvider, activeSpeechModel, activeSpeechVoiceId, speechReady } = storeToRefs(speechStore)
 const { cards } = storeToRefs(airiCardStore)
 
 const showRecentsPanel = ref(false)
@@ -47,9 +47,60 @@ interface FavoriteSpeechModel {
 const favorites = useLocalStorage<FavoriteSpeechModel[]>('airi:speech-model-favorites', [])
 const deletedKeys = useLocalStorage<string[]>('airi:speech-model-deleted-keys', [])
 
-const isSpeechActive = computed(() => {
-  return speechStore.configured
-})
+// Seeding default favorites reactively to perfectly handle asynchronous card store hydration
+watch(cards, (newCards) => {
+  const discovered = new Set<string>()
+
+  // 1. Coalesce the current active configuration first
+  if (activeSpeechProvider.value && activeSpeechVoiceId.value) {
+    discovered.add(`${activeSpeechProvider.value}:${activeSpeechModel.value || ''}:${activeSpeechVoiceId.value}`)
+  }
+
+  // 2. Coalesce all distinct configurations from character cards
+  for (const card of newCards.values()) {
+    const provider = card.extensions?.airi?.modules?.speech?.provider
+    const model = card.extensions?.airi?.modules?.speech?.model || ''
+    const voiceId = card.extensions?.airi?.modules?.speech?.voice_id
+    if (provider && voiceId) {
+      discovered.add(`${provider}:${model}:${voiceId}`)
+    }
+  }
+
+  // 3. Dynamically sync discovered models into the favorites list
+  for (const key of discovered) {
+    const [provider, model, voiceId] = key.split(':')
+
+    // If explicitly deleted, respect that choice
+    if (deletedKeys.value.includes(key))
+      continue
+
+    const alreadyInFavorites = favorites.value.some(
+      fav => fav.provider === provider && fav.model === model && fav.voiceId === voiceId,
+    )
+    if (!alreadyInFavorites) {
+      let displayName = `Current (${model ? `${model.split('/').pop() || model} - ` : ''}${voiceId})`
+      for (const card of newCards.values()) {
+        const cardProv = card.extensions?.airi?.modules?.speech?.provider
+        const cardModel = card.extensions?.airi?.modules?.speech?.model || ''
+        const cardVoiceId = card.extensions?.airi?.modules?.speech?.voice_id
+        if (cardProv === provider && cardModel === model && cardVoiceId === voiceId) {
+          displayName = `${card.name} (${model ? `${model.split('/').pop() || model} - ` : ''}${voiceId})`
+          break
+        }
+      }
+
+      favorites.value.push({
+        id: `seed-${provider}-${model}-${voiceId}`,
+        name: displayName,
+        provider,
+        model,
+        voiceId,
+      })
+    }
+  }
+}, { immediate: true, deep: true })
+
+const isSpeechActive = computed(() => speechReady.value)
 
 const isActiveInFavorites = computed(() => {
   if (!activeSpeechProvider.value || !activeSpeechVoiceId.value)
