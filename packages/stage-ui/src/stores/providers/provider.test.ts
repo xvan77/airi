@@ -83,14 +83,10 @@ describe('provider store synchronization boundary', () => {
   })
 
   // ROOT CAUSE:
-  //
-  // Provider actions, serializable runtime data, and computedAsync output
-  // shared one synced store. Applying the derived ref in every Electron
-  // renderer restarted its local async computation, which proposed another
-  // snapshot and starved the main window's event loop.
-  //
-  // We fixed this by keeping executable actions in the provider store and
-  // placing the replicated data in an internal state-only store.
+  // Provider actions and computed output shared one synced store. Applying
+  // that derived ref in every renderer restarted its local computation and
+  // starved the main window. Actions stay in the provider store. Replicated
+  // data stays in an internal state-only store.
   it('keeps replicated runtime data out of the executable provider store state', () => {
     const store = useProviderStore()
     const runtimeState = {
@@ -154,13 +150,9 @@ describe('provider store synchronization boundary', () => {
   })
 
   // ROOT CAUSE:
-  //
-  // Speech settings pages wrote defaults into the computed `configs` map before
-  // provider initialization. The derived entry made `initializeProvider` skip
-  // the source provider record, so later input was not persisted.
-  //
-  // The provider record is now the only existence check. A derived entry cannot
-  // prevent initialization of the persisted source state.
+  // Speech settings wrote defaults into computed configs before initialization.
+  // The derived entry made initializeProvider skip the source record, so later
+  // input was not persisted. The provider record is now the only existence check.
   // https://github.com/moeru-ai/airi/issues/2449
   it('creates the provider when only a derived configuration entry exists (Issue #2449)', async () => {
     const store = useProviderStore()
@@ -281,6 +273,84 @@ describe('provider store synchronization boundary', () => {
     expect(store.moduleChatProvidersMetadata.map(provider => provider.id)).not.toContain('ollama')
     expect(store.moduleVisionProvidersMetadata.map(provider => provider.id)).not.toContain('ollama')
     expect(store.moduleSpeechProvidersMetadata.map(provider => provider.id)).not.toContain('kokoro-local')
+  })
+
+  // ROOT CAUSE:
+  //
+  // Validation unmarks a failed provider, but module strips also list dirty
+  // configs. A typed bad key stayed listed and Vision showed the API error.
+  //
+  // We fixed this by keeping invalid-status providers out of module strips.
+  it('keeps providers that failed validation out of module strips', async () => {
+    const store = useProviderStore()
+    const configStore = useProviderConfigStore()
+
+    await store.initializeProvider('ollama')
+    configStore.markProviderAdded('ollama')
+    configStore.setProviderStatus('ollama', 'invalid')
+
+    expect(store.moduleChatProvidersMetadata.map(provider => provider.id)).not.toContain('ollama')
+    expect(store.moduleVisionProvidersMetadata.map(provider => provider.id)).not.toContain('ollama')
+
+    await store.forceProviderConfigured('ollama')
+
+    expect(store.moduleChatProvidersMetadata.map(provider => provider.id)).toContain('ollama')
+    expect(store.moduleVisionProvidersMetadata.map(provider => provider.id)).toContain('ollama')
+  })
+
+  // ROOT CAUSE:
+  //
+  // Clicking Ollama once left it added. Background checks set validating then
+  // invalid, so Consciousness flashed the card even when the user never used it.
+  //
+  // We fixed this by keeping validating limbo providers off module strips.
+  it('keeps still-validating limbo providers out of module strips', async () => {
+    const store = useProviderStore()
+    const configStore = useProviderConfigStore()
+
+    await store.initializeProvider('ollama')
+    configStore.markProviderAdded('ollama')
+    configStore.setProviderStatus('ollama', 'validating')
+
+    expect(store.moduleChatProvidersMetadata.map(provider => provider.id)).not.toContain('ollama')
+    expect(store.moduleVisionProvidersMetadata.map(provider => provider.id)).not.toContain('ollama')
+  })
+
+  // ROOT CAUSE:
+  //
+  // Consciousness validation unmarks a bad key. Vision often kept status
+  // configured after a model-list 401, so the card and error panel stayed.
+  //
+  // We fixed this by treating model-list auth failures like validation
+  // failures: set invalid and unmark so every module strip drops the card.
+  it('removes providers from module strips after a model-list auth failure', async () => {
+    const xsaiModel = await import('@xsai/model')
+    const spy = vi.spyOn(xsaiModel, 'listModels').mockRejectedValue(new Error('401 Unauthorized'))
+
+    try {
+      const store = useProviderStore()
+      const configStore = useProviderConfigStore()
+      const visionProviderId = 'vision-openai'
+
+      await store.initializeProvider(visionProviderId)
+      await configStore.updateProviderConfig(visionProviderId, {
+        apiKey: 'sk-bad',
+        baseUrl: 'https://api.openai.com/v1/',
+      }, 'configured')
+      configStore.markProviderAdded(visionProviderId)
+
+      expect(store.moduleVisionProvidersMetadata.map(provider => provider.id)).toContain(visionProviderId)
+
+      await store.fetchModelsForProvider(visionProviderId)
+
+      expect(configStore.providers[visionProviderId]?.status).toBe('invalid')
+      expect(configStore.addedProviders[visionProviderId]).toBeUndefined()
+      expect(store.moduleVisionProvidersMetadata.map(provider => provider.id)).not.toContain(visionProviderId)
+      expect(store.providerRuntimeState[visionProviderId]?.modelStatus).toBe('error')
+    }
+    finally {
+      spy.mockRestore()
+    }
   })
 
   // ROOT CAUSE:
@@ -474,13 +544,9 @@ describe('provider store synchronization boundary', () => {
   })
 
   // ROOT CAUSE:
-  //
-  // Speech startup previously had both an immediate watcher and a mounted
-  // refresh. Multiple renderers could also request the same catalog through
-  // the synchronized provider action. Each caller created its own request.
-  //
-  // We keep one leader-owned request per provider, model, and configuration
-  // until it settles, so concurrent callers share the same result.
+  // Speech startup had a watcher and a mounted refresh. Each renderer created
+  // its own catalog request. One leader-owned request per provider, model, and
+  // configuration is shared until it settles.
   it('shares concurrent voice catalog requests', async () => {
     const store = useProviderStore()
     useAuthStore().$patch(createAuthenticatedState())
@@ -510,16 +576,10 @@ describe('provider store synchronization boundary', () => {
 
   // https://github.com/moeru-ai/airi/pull/2490#discussion_r3959813216
   // ROOT CAUSE:
-  //
-  // The speech settings page can request an official voice catalog before the
-  // authenticated session is ready. A tokenless task then occupies the shared
-  // in-flight slot and can absorb the first authenticated retry.
-  //
-  // Before: the provider starts the official request without an authenticated
-  // access token.
-  //
-  // We fixed this at the provider boundary. Authentication-owned providers do
-  // not create an in-flight task until the session and token are both ready.
+  // The speech page can request an official voice catalog before the session
+  // is ready. A tokenless task then occupies the shared in-flight slot and
+  // absorbs the first authenticated retry. Auth-owned providers wait for the
+  // session and token before they start that task.
   it('does not start auth-owned voice requests before the session has a token', async () => {
     const store = useProviderStore()
     const authStore = useAuthStore()

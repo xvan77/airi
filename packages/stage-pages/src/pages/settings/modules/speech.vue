@@ -478,10 +478,6 @@ function formatSpeechError(error: unknown, providerId?: string, modelId?: string
   )
 }
 
-function friendlyProviderError(error: unknown) {
-  return formatSpeechError(error)
-}
-
 const resolvedBrowsingSpeechProvider = computed(() => resolvedBrowsingSpeechProviderId())
 
 const isOfficialSpeechSourceSelected = computed(() => displayedSpeechSource.value === OFFICIAL_SPEECH_PROVIDER_ID)
@@ -1824,7 +1820,7 @@ function providerHealthFailed(providerId: string) {
             <template v-else-if="displayedModelError">
               <ErrorContainer
                 :title="t('settings.pages.modules.consciousness.sections.section.provider-model-selection.error')"
-                :error="friendlyProviderError(displayedModelError)"
+                :error="formatSpeechError(displayedModelError)"
               />
 
               <label class="mb-1 block text-sm font-medium">
@@ -1923,6 +1919,7 @@ function providerHealthFailed(providerId: string) {
                   <SpeechModelCatalogFilters
                     v-model:sort-key="kokoroSortKey"
                     v-model:sort-direction="kokoroSortDirection"
+                    collapsible
                     class="min-w-0 flex-1"
                     :show-clear-downloads="kokoroDownloadDebugToolsEnabled"
                     :clear-downloads-model-name="kokoroClearDownloadModelLabel"
@@ -1967,6 +1964,7 @@ function providerHealthFailed(providerId: string) {
                 v-model:deployment="speechModelFilterDeployment"
                 v-model:sort-key="speechModelSortKey"
                 v-model:sort-direction="speechModelSortDirection"
+                collapsible
                 class="min-w-0 flex-1"
               />
               <RadioCardManySelect
@@ -2161,7 +2159,7 @@ function providerHealthFailed(providerId: string) {
               v-else-if="speechProviderError"
               class="mb-2"
               title="Error loading voices"
-              :error="friendlyProviderError(speechProviderError)"
+              :error="formatSpeechError(speechProviderError)"
             />
 
             <!-- No voices available -->

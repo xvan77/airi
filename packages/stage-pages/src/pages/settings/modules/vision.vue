@@ -10,6 +10,7 @@ import { Alert, ErrorContainer, ModelCatalogFilters, RadioCardManySelect, RadioC
 import { useAnalytics } from '@proj-airi/stage-ui/composables'
 import { ensurePricingSourcesFresh, selectModelCatalogItems } from '@proj-airi/stage-ui/libs/model-catalog'
 import { useAiriCardStore } from '@proj-airi/stage-ui/stores/modules/airi-card'
+import { useConsciousnessSettingsStore } from '@proj-airi/stage-ui/stores/modules/consciousness-settings'
 import { useVisionActivityStore, useVisionProcessingStore, useVisionStore } from '@proj-airi/stage-ui/stores/modules/vision'
 import { useProviderConfigStore } from '@proj-airi/stage-ui/stores/providers/config'
 import { useProviderStore } from '@proj-airi/stage-ui/stores/providers/provider'
@@ -22,11 +23,13 @@ import { RouterLink } from 'vue-router'
 const providersStore = useProviderStore()
 const providerStore = useProviderConfigStore()
 const airiCardStore = useAiriCardStore()
+const consciousnessSettingsStore = useConsciousnessSettingsStore()
 const visionStore = useVisionStore()
 const visionProcessingStore = useVisionProcessingStore()
 const visionActivityStore = useVisionActivityStore()
-const { configuredProviders } = storeToRefs(providerStore)
+const { providers: storedProviders } = storeToRefs(providerStore)
 const { moduleVisionProvidersMetadata } = storeToRefs(providersStore)
+const { showProviderHealth } = storeToRefs(consciousnessSettingsStore)
 const {
   useForChat,
   useForToolImages,
@@ -54,6 +57,8 @@ const {
 const { t, locale } = useI18n()
 const { trackProviderClick } = useAnalytics()
 
+const VISION_PROVIDER_ID_PREFIX = 'vision-'
+
 const visionModelFilterPricing = ref<ModelCatalogPricingFilter>('all')
 const visionModelFilterDeployment = ref<ModelCatalogDeploymentFilter>('all')
 const visionModelSortKey = ref<ModelCatalogSortKey>('default')
@@ -72,6 +77,16 @@ const visionModelSelectItems = computed(() =>
     modelSearchQuery.value,
   ),
 )
+
+const activeProviderSettingsPath = computed(() => {
+  if (!activeProvider.value)
+    return '/settings/providers#vision'
+
+  const sourceId = activeProvider.value.startsWith(VISION_PROVIDER_ID_PREFIX)
+    ? activeProvider.value.slice(VISION_PROVIDER_ID_PREFIX.length)
+    : activeProvider.value
+  return `/settings/providers/vision/${sourceId}`
+})
 
 watch(activeProvider, async (provider) => {
   if (!provider)
@@ -101,6 +116,14 @@ async function handleDeleteProvider(providerId: string) {
   await providersStore.deleteProvider(providerId)
 }
 
+async function updateShowProviderHealth(value: boolean) {
+  await consciousnessSettingsStore.setShowProviderHealth(value)
+}
+
+function providerHealthFailed(providerId: string) {
+  return storedProviders.value[providerId]?.status === 'invalid'
+}
+
 const formattedLastCapture = computed(() => formatRelativeTime(lastCaptureAt.value))
 const formattedLastContextUpdate = computed(() => formatRelativeTime(lastContextUpdateAt.value))
 const formattedLastInferenceDuration = computed(() => lastInference.value
@@ -112,6 +135,10 @@ const lastInferenceProviderName = computed(() => {
   return moduleVisionProvidersMetadata.value.find(metadata => metadata.id === providerId)?.localizedName ?? providerId
 })
 const isOllamaVisionProvider = computed(() => activeProvider.value === 'vision-ollama')
+const listedActiveVisionProvider = computed(() =>
+  !!activeProvider.value
+  && moduleVisionProvidersMetadata.value.some(metadata => metadata.id === activeProvider.value),
+)
 
 function canDeleteProvider(providerId: string) {
   return !providerId.startsWith('official-provider') && !providerId.startsWith('vision-official-provider')
@@ -133,34 +160,44 @@ function formatRelativeTime(timestamp: number | null) {
 </script>
 
 <template>
-  <div :class="['flex', 'flex-col', 'gap-6']">
-    <SettingsCard>
-      <FieldCheckbox
-        v-model="useForChat"
-        :label="t('stage.chat.images.use-vision')"
-        :description="t('stage.chat.images.use-vision-description')"
-      />
-      <FieldCheckbox
-        v-model="useForToolImages"
-        :label="t('settings.pages.modules.vision.tool-images.label')"
-        :description="t('settings.pages.modules.vision.tool-images.description')"
-      />
-    </SettingsCard>
-
-    <SettingsCard>
-      <div :class="['flex', 'flex-col', 'gap-4']">
+  <div :class="['flex flex-col gap-3']">
+    <SettingsCard :class="['!gap-2 !px-4 !pb-2 !pt-2']">
+      <div :class="['flex', 'flex-col', 'gap-2']">
         <div>
-          <h2 :class="['text-lg', 'text-neutral-500', 'md:text-2xl', 'dark:text-neutral-500']">
-            {{ t('settings.pages.providers.title') }}
-          </h2>
+          <div :class="['flex', 'items-center', 'justify-between', 'gap-4']">
+            <h2 :class="['text-lg', 'text-neutral-500', 'md:text-2xl', 'dark:text-neutral-500']">
+              {{ t('settings.pages.providers.title') }}
+            </h2>
+            <RouterLink
+              :to="activeProviderSettingsPath"
+              :class="[
+                'inline-flex',
+                'shrink-0',
+                'items-center',
+                'gap-2',
+                'rounded-lg',
+                'bg-amber-500',
+                'px-4',
+                'py-2.5',
+                'text-sm',
+                'font-semibold',
+                'text-white',
+                'transition',
+                'hover:bg-amber-600',
+              ]"
+            >
+              <div :class="['text-lg', 'i-solar:settings-line-duotone']" />
+              {{ t('settings.pages.modules.consciousness.sections.section.provider-model-selection.open_provider_settings') }}
+            </RouterLink>
+          </div>
           <div :class="['text-neutral-400', 'dark:text-neutral-400']">
-            <span>{{ t('settings.pages.modules.consciousness.sections.section.provider-model-selection.description') }}</span>
+            <span>{{ t('settings.pages.modules.vision.sections.section.provider-selection.description') }}</span>
           </div>
         </div>
         <div :class="['max-w-full']">
           <fieldset
             v-if="moduleVisionProvidersMetadata.length > 0"
-            :class="['flex', 'min-w-0', 'flex-row', 'gap-4', 'overflow-x-auto', 'scroll-smooth']"
+            :class="['flex', 'min-w-0', 'flex-row', 'gap-2', 'overflow-x-auto', 'scroll-smooth']"
             role="radiogroup"
           >
             <RadioCardSimple
@@ -168,10 +205,12 @@ function formatRelativeTime(timestamp: number | null) {
               :id="metadata.id"
               :key="metadata.id"
               :model-value="activeProvider"
+              dense
               name="provider"
               :value="metadata.id"
               :title="metadata.localizedName || 'Unknown'"
               :description="metadata.localizedDescription"
+              :more-info-label="t('settings.pages.modules.consciousness.model_catalog.description_show')"
               @update:model-value="selectProvider"
               @click="trackProviderClick(metadata.id, 'vision')"
             >
@@ -195,7 +234,7 @@ function formatRelativeTime(timestamp: number | null) {
                 </button>
               </template>
 
-              <template v-if="configuredProviders[metadata.id] === false" #bottomRight>
+              <template v-if="showProviderHealth && providerHealthFailed(metadata.id)" #bottomRight>
                 <div
                   :class="[
                     'rounded',
@@ -217,13 +256,16 @@ function formatRelativeTime(timestamp: number | null) {
               to="/settings/providers#vision"
               :class="[
                 'relative',
-                'min-w-50',
-                'w-fit',
+                'h-12',
+                'w-max',
+                'max-w-[17rem]',
+                'min-w-44',
+                'shrink-0',
                 'rounded-xl',
                 'border-2',
                 'border-neutral-100',
                 'bg-white',
-                'p-4',
+                'p-1.5',
                 'transition',
                 'duration-200',
                 'ease-in-out',
@@ -279,14 +321,14 @@ function formatRelativeTime(timestamp: number | null) {
       </div>
     </SettingsCard>
 
-    <SettingsCard v-if="activeProvider && supportsModelListing">
+    <SettingsCard v-if="listedActiveVisionProvider && supportsModelListing">
       <div :class="['flex', 'flex-col', 'gap-4']">
         <div>
           <h2 :class="['text-lg', 'md:text-2xl']">
-            {{ t('settings.pages.modules.consciousness.sections.section.provider-model-selection.title') }}
+            {{ t('settings.pages.modules.vision.sections.section.provider-model-selection.title') }}
           </h2>
           <div :class="['text-neutral-400', 'dark:text-neutral-400']">
-            <span>{{ t('settings.pages.modules.consciousness.sections.section.provider-model-selection.subtitle') }}</span>
+            <span>{{ t('settings.pages.modules.vision.sections.section.provider-model-selection.subtitle') }}</span>
           </div>
         </div>
 
@@ -303,17 +345,36 @@ function formatRelativeTime(timestamp: number | null) {
           :error="activeProviderModelError"
         />
 
-        <Alert
-          v-else-if="providerModels.length === 0 && !isLoadingActiveProviderModels"
-          type="warning"
-        >
-          <template #title>
-            {{ t('settings.pages.modules.consciousness.sections.section.provider-model-selection.no_models') }}
-          </template>
-          <template #content>
-            {{ t('settings.pages.modules.consciousness.sections.section.provider-model-selection.no_models_description') }}
-          </template>
-        </Alert>
+        <template v-else-if="providerModels.length === 0 && !isLoadingActiveProviderModels">
+          <Alert type="warning">
+            <template #title>
+              {{ t('settings.pages.modules.consciousness.sections.section.provider-model-selection.no_models') }}
+            </template>
+            <template #content>
+              {{ t('settings.pages.modules.consciousness.sections.section.provider-model-selection.no_models_description') }}
+            </template>
+          </Alert>
+          <RadioCardManySelect
+            v-model="activeModel"
+            v-model:search-query="modelSearchQuery"
+            :provider-id="activeProvider"
+            :items="[]"
+            :searchable="true"
+            :allow-custom="true"
+            :description-collapsed-by-default="true"
+            :description-toggle-label="t('settings.pages.modules.consciousness.model_catalog.description_show')"
+            :description-collapse-label="t('settings.pages.modules.consciousness.model_catalog.description_hide')"
+            :search-placeholder="t('settings.pages.modules.consciousness.sections.section.provider-model-selection.search_placeholder')"
+            :search-no-results-title="t('settings.pages.modules.consciousness.sections.section.provider-model-selection.no_search_results')"
+            :search-no-results-description="t('settings.pages.modules.consciousness.sections.section.provider-model-selection.no_search_results_description', { query: modelSearchQuery })"
+            :search-results-text="t('settings.pages.modules.consciousness.sections.section.provider-model-selection.search_results', { count: '{count}', total: '{total}' })"
+            :custom-input-placeholder="t('settings.pages.modules.consciousness.sections.section.provider-model-selection.custom_model_placeholder')"
+            :expand-button-text="t('settings.pages.modules.consciousness.sections.section.provider-model-selection.expand')"
+            :collapse-button-text="t('settings.pages.modules.consciousness.sections.section.provider-model-selection.collapse')"
+            @update:model-value="persistSelection"
+            @update:custom-value="updateCustomModelName"
+          />
+        </template>
 
         <template v-else-if="providerModels.length > 0">
           <ModelCatalogFilters
@@ -321,6 +382,7 @@ function formatRelativeTime(timestamp: number | null) {
             v-model:deployment="visionModelFilterDeployment"
             v-model:sort-key="visionModelSortKey"
             v-model:sort-direction="visionModelSortDirection"
+            collapsible
             class="mb-3 min-w-0"
           />
           <RadioCardManySelect
@@ -347,14 +409,14 @@ function formatRelativeTime(timestamp: number | null) {
       </div>
     </SettingsCard>
 
-    <SettingsCard v-else-if="activeProvider && !supportsModelListing">
+    <SettingsCard v-else-if="listedActiveVisionProvider && !supportsModelListing">
       <div :class="['flex', 'flex-col', 'gap-4']">
         <div>
           <h2 :class="['text-lg', 'text-neutral-500', 'md:text-2xl', 'dark:text-neutral-400']">
-            {{ t('settings.pages.modules.consciousness.sections.section.provider-model-selection.title') }}
+            {{ t('settings.pages.modules.vision.sections.section.provider-model-selection.title') }}
           </h2>
           <div :class="['text-neutral-400', 'dark:text-neutral-500']">
-            <span>{{ t('settings.pages.modules.consciousness.sections.section.provider-model-selection.subtitle') }}</span>
+            <span>{{ t('settings.pages.modules.vision.sections.section.provider-model-selection.subtitle') }}</span>
           </div>
         </div>
 
@@ -406,6 +468,36 @@ function formatRelativeTime(timestamp: number | null) {
           >
         </div>
       </div>
+    </SettingsCard>
+
+    <SettingsCard :class="['!gap-3 !px-4 !pb-3 !pt-2']">
+      <section :class="['flex', 'flex-col', 'gap-3']">
+        <h2 :class="['text-lg', 'text-neutral-500', 'md:text-2xl', 'dark:text-neutral-400']">
+          {{ t('settings.pages.modules.vision.sections.section.model-options.title') }}
+        </h2>
+        <FieldCheckbox
+          v-model="useForChat"
+          :label="t('stage.chat.images.use-vision')"
+          :description="t('stage.chat.images.use-vision-description')"
+        />
+        <FieldCheckbox
+          v-model="useForToolImages"
+          :label="t('settings.pages.modules.vision.tool-images.label')"
+          :description="t('settings.pages.modules.vision.tool-images.description')"
+        />
+        <FieldCheckbox
+          v-if="isOllamaVisionProvider"
+          v-model="ollamaThinkingEnabled"
+          :label="t('settings.pages.modules.vision.ollama.thinking.label')"
+          :description="t('settings.pages.modules.vision.ollama.thinking.description')"
+        />
+        <FieldCheckbox
+          :model-value="showProviderHealth"
+          :label="t('settings.pages.modules.consciousness.sections.section.provider-model-selection.show_provider_health.label')"
+          :description="t('settings.pages.modules.consciousness.sections.section.provider-model-selection.show_provider_health.description')"
+          @update:model-value="updateShowProviderHealth"
+        />
+      </section>
     </SettingsCard>
 
     <SettingsCard>
@@ -508,25 +600,6 @@ function formatRelativeTime(timestamp: number | null) {
         </div>
       </div>
     </SettingsCard>
-
-    <SettingsCard v-if="isOllamaVisionProvider">
-      <div :class="['flex', 'flex-col', 'gap-4']">
-        <div>
-          <h2 :class="['text-lg', 'text-neutral-500', 'md:text-2xl', 'dark:text-neutral-400']">
-            {{ t('settings.pages.modules.vision.ollama.title') }}
-          </h2>
-          <div :class="['text-neutral-400', 'dark:text-neutral-400']">
-            {{ t('settings.pages.modules.vision.ollama.description') }}
-          </div>
-        </div>
-
-        <FieldCheckbox
-          v-model="ollamaThinkingEnabled"
-          :label="t('settings.pages.modules.vision.ollama.thinking.label')"
-          :description="t('settings.pages.modules.vision.ollama.thinking.description')"
-        />
-      </div>
-    </SettingsCard>
   </div>
 </template>
 
@@ -535,6 +608,7 @@ meta:
   layout: settings
   titleKey: settings.pages.modules.vision.title
   subtitleKey: settings.title
+  settingsHeaderDensity: compact
   stageTransition:
     name: slide
 </route>

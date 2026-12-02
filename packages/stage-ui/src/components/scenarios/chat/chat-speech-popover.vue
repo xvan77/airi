@@ -5,7 +5,7 @@ import { defineInvoke, defineInvokeEventa } from '@moeru/eventa'
 import { useLocalStorage } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import {
 
@@ -210,10 +210,6 @@ function handleRemoveRecentFromFavorites(entry: SpeechModelRecentEntry) {
     handleDeleteFavorite(favorite)
 }
 
-function handleToggleFavoriteStar(fav: FavoriteSpeechModel) {
-  handleDeleteFavorite(fav)
-}
-
 function formatRecentSubtitle(entry: SpeechModelRecentEntry) {
   const modelPart = entry.model ? `${entry.model.split('/').pop() || entry.model} / ` : ''
   return `${entry.provider} / ${modelPart}${entry.voiceId}`
@@ -360,7 +356,7 @@ function handleGoToSettings() {
                   type="button"
                   :class="['shrink-0 text-sm text-primary-500 transition-all i-solar:star-bold hover:text-primary-600']"
                   title="Remove from favorites"
-                  @click.stop="handleToggleFavoriteStar(fav)"
+                  @click.stop="handleDeleteFavorite(fav)"
                 />
                 <div :class="['flex flex-col overflow-hidden']">
                   <span :class="['truncate text-xs text-neutral-800 font-semibold dark:text-neutral-200']">

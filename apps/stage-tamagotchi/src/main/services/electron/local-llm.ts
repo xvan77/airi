@@ -324,8 +324,13 @@ export function setupLocalLlmService(context: MainContext): void {
 
   // Get current runner status
   defineInvokeHandler(context, electronLocalLlmGetStatus, async (): Promise<LocalLlmServerStatus> => {
+    // A live server process outranks a download state. Chat polls this
+    // snapshot and must not flash "starting" while a model downloads.
+    const state = serverProcess && !serverProcess.killed && currentStatusState === 'downloading_binary'
+      ? 'running'
+      : currentStatusState
     return {
-      state: currentStatusState,
+      state,
       binaryExists: existsSync(getBinaryPath()),
       activeModel: currentActiveModel,
       port: PORT,
@@ -368,11 +373,24 @@ export function setupLocalLlmService(context: MainContext): void {
     const modelSavePath = path.join(MODELS_DIR, payload.filename)
     let fileStream: ReturnType<typeof createWriteStream> | null = null
 
+    // Keep a running server marked running. Download progress uses downloadProgress only.
+    const markDownloadState = () => {
+      if (!serverProcess)
+        currentStatusState = 'downloading_binary'
+    }
+    const restoreStateAfterDownload = (failed: boolean) => {
+      if (serverProcess) {
+        currentStatusState = 'running'
+        return
+      }
+      currentStatusState = failed ? 'error' : 'idle'
+    }
+
     try {
       // 1. Download and extract binary if missing
       const binaryPath = getBinaryPath()
       if (!existsSync(binaryPath)) {
-        currentStatusState = 'downloading_binary'
+        markDownloadState()
         emitProgress({
           modelId: payload.modelId,
           status: 'downloading',
@@ -395,7 +413,7 @@ export function setupLocalLlmService(context: MainContext): void {
       }
 
       // 2. Download the actual model file
-      currentStatusState = 'downloading_binary' // Reuse state or keep reporting downloading
+      markDownloadState()
       const downloadUrl = `https://hf-mirror.com/${payload.repo}/resolve/main/${payload.filename}`
 
       const res = await fetch(downloadUrl, { signal })
@@ -460,7 +478,7 @@ export function setupLocalLlmService(context: MainContext): void {
         progress: 100,
         speedMb: 0,
       })
-      currentStatusState = 'idle'
+      restoreStateAfterDownload(false)
     }
     catch (err: any) {
       if (fileStream) {
@@ -485,7 +503,7 @@ export function setupLocalLlmService(context: MainContext): void {
         speedMb: 0,
         error: lastError,
       })
-      currentStatusState = 'error'
+      restoreStateAfterDownload(true)
     }
     finally {
       currentDownloadAbortController = null
@@ -515,6 +533,17 @@ export function setupLocalLlmService(context: MainContext): void {
       throw new Error('Model ID is required')
     }
 
+    // Keep a healthy server for the same GGUF. Onboarding Run + cold-start
+    // auto-start both call this; a restart would kill the working process.
+    if (
+      serverProcess
+      && !serverProcess.killed
+      && currentStatusState === 'running'
+      && currentActiveModel === payload.modelId
+    ) {
+      return
+    }
+
     if (isStartingServer) {
       console.warn('[Local LLM Service] Start server already in progress. Ignoring request.')
       return
@@ -522,6 +551,15 @@ export function setupLocalLlmService(context: MainContext): void {
 
     isStartingServer = true
     try {
+      // Validate the GGUF before killing the running server so a bad switch
+      // does not leave the user with no server until they pick a valid model.
+      const modelPath = path.join(MODELS_DIR, payload.modelId)
+      if (!existsSync(modelPath)) {
+        currentStatusState = 'error'
+        lastError = `Model file not found: ${payload.modelId}`
+        throw new Error(lastError)
+      }
+
       if (serverProcess) {
         // Stop old server first
         serverProcess.kill()
@@ -531,13 +569,7 @@ export function setupLocalLlmService(context: MainContext): void {
 
       currentStatusState = 'starting'
       currentActiveModel = payload.modelId
-      const modelPath = path.join(MODELS_DIR, payload.modelId)
-
-      if (!existsSync(modelPath)) {
-        currentStatusState = 'error'
-        lastError = `Model file not found: ${payload.modelId}`
-        throw new Error(lastError)
-      }
+      lastError = undefined
 
       const binaryPath = getBinaryPath()
       if (!existsSync(binaryPath)) {
@@ -571,7 +603,7 @@ export function setupLocalLlmService(context: MainContext): void {
             progress: 100,
             speedMb: 0,
           })
-          currentStatusState = 'idle'
+          currentStatusState = 'starting'
         }
         catch (err: any) {
           currentStatusState = 'error'
@@ -610,19 +642,30 @@ export function setupLocalLlmService(context: MainContext): void {
         stdio: ['ignore', 'pipe', 'pipe'],
       })
 
+      const markRunningFromLog = (line: string) => {
+        // NOTICE:
+        // llama.cpp b9391+ logs "server is listening" on stderr.
+        // Older builds logged "HTTP server listening" (often on stdout).
+        // Source: local spawn of bin/llama-server.exe on Windows Vulkan builds.
+        // Removal condition: when AIRI pins a llama.cpp build with a stable ready IPC.
+        const ready = line.includes('server is listening') || line.includes('HTTP server listening')
+        if (!ready)
+          return
+        currentStatusState = 'running'
+        currentActiveModel = payload.modelId
+        lastError = undefined
+      }
+
       serverProcess.stdout?.on('data', (data: Buffer) => {
         const line = data.toString()
         console.info(`[Local LLM stdout] ${line.trim()}`)
-        if (line.includes('HTTP server listening')) {
-          currentStatusState = 'running'
-          currentActiveModel = payload.modelId
-          lastError = undefined
-        }
+        markRunningFromLog(line)
       })
 
       serverProcess.stderr?.on('data', (data: Buffer) => {
         const line = data.toString()
         console.warn(`[Local LLM stderr] ${line.trim()}`)
+        markRunningFromLog(line)
       })
 
       serverProcess.on('error', (err: Error) => {
@@ -635,14 +678,22 @@ export function setupLocalLlmService(context: MainContext): void {
       serverProcess.on('exit', (code: number | null) => {
         console.info(`[Local LLM exit] Process exited with code ${code}`)
         serverProcess = null
-        currentStatusState = 'stopped'
+        if (currentStatusState === 'starting' || currentStatusState === 'running') {
+          currentStatusState = code === 0 ? 'stopped' : 'error'
+          if (code !== 0 && code !== null)
+            lastError = `Local LLM server exited with code ${code}`
+        }
+        else {
+          currentStatusState = 'stopped'
+        }
         currentActiveModel = null
       })
 
-      // Timeout check: if not running after 10 seconds, set status as error
+      // Fallback when log text changes again: if the process is still alive,
+      // treat it as running so onboarding Continue is not stuck forever.
       setTimeout(() => {
-        if (currentStatusState === 'starting') {
-          currentStatusState = 'running' // Sometimes llama.cpp outputs to stderr only, assume running if alive
+        if (currentStatusState === 'starting' && serverProcess && !serverProcess.killed) {
+          currentStatusState = 'running'
           currentActiveModel = payload.modelId
         }
       }, 8000)

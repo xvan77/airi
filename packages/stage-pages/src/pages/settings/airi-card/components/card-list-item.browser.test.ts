@@ -78,6 +78,16 @@ describe('card list item', () => {
     const image = screen.container.querySelector('img')
     expect(image?.getAttribute('src')).toBe('data:image/png;base64,preview')
     await expect.element(screen.getByText('Currently Active')).toBeVisible()
+    expect(screen.container.querySelector('button[aria-label="Use this card: Luna"]')).toBeNull()
+    disposePinia(pinia)
+  })
+
+  it('shows an activate control on inactive cards', async () => {
+    const { screen, pinia } = await renderItem(undefined, false)
+
+    const activate = screen.container.querySelector('button[aria-label="Use this card: Luna"]')
+    expect(activate).not.toBeNull()
+    await expect.element(screen.getByText('Use this card')).toBeVisible()
     disposePinia(pinia)
   })
 

@@ -20,6 +20,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  activate: []
   delete: []
 }>()
 
@@ -32,6 +33,14 @@ const syncIcons = {
 } as const
 
 const syncIcon = computed(() => props.syncState ? syncIcons[props.syncState] : undefined)
+
+function handleActivateClick(event: MouseEvent) {
+  event.preventDefault()
+  event.stopPropagation()
+  if (props.isActive)
+    return
+  emit('activate')
+}
 
 function handleDeleteClick(event: MouseEvent) {
   event.preventDefault()
@@ -77,6 +86,25 @@ function handleDeleteClick(event: MouseEvent) {
           </span>
         </CardModelPreview>
       </RouterLink>
+      <button
+        v-if="!isActive"
+        type="button"
+        :class="[
+          'absolute left-2.5 top-2.5 z-10',
+          'flex items-center gap-1 rounded-full px-2 py-0.5',
+          'bg-neutral-900/70 text-xs text-white font-medium backdrop-blur-sm',
+          'transition-colors duration-200',
+          'hover:bg-primary-500',
+          'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-400',
+          'motion-reduce:transition-none',
+        ]"
+        :aria-label="t('settings.pages.card.activate_from_list_aria', { name })"
+        :title="t('settings.pages.card.activate_from_list')"
+        @click="handleActivateClick"
+      >
+        <span class="i-solar:play-circle-broken" aria-hidden="true" />
+        {{ t('settings.pages.card.activate_from_list') }}
+      </button>
       <IconButton
         v-if="deletable"
         size="unset"

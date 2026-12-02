@@ -23,13 +23,11 @@ const rootClass = computed(() => {
     'lg:flex-row lg:flex-wrap lg:items-baseline lg:gap-x-4 lg:gap-y-1',
   ]
 })
-
-const nowrapClass = computed(() => props.lineDivider ? '' : 'lg:whitespace-nowrap')
 </script>
 
 <template>
   <div :class="rootClass">
-    <p :class="[lineClass, nowrapClass]">
+    <p :class="[lineClass, 'break-words']">
       <span :class="[keywordClass, 'mr-1']">{{ t('settings.pages.providers.filters.glossary.note') }}</span>
       <i18n-t keypath="settings.pages.providers.filters.glossary.pricing" scope="global">
         <template #free>
@@ -52,7 +50,7 @@ const nowrapClass = computed(() => props.lineDivider ? '' : 'lg:whitespace-nowra
       <span class="text-xs text-neutral-500 font-medium dark:text-neutral-400">/</span>
       <div class="h-px flex-1 bg-neutral-300 dark:bg-neutral-700" />
     </div>
-    <p :class="[lineClass, nowrapClass]">
+    <p :class="[lineClass, 'break-words']">
       <i18n-t keypath="settings.pages.providers.filters.glossary.source" scope="global">
         <template #inApp>
           <span :class="keywordClass">{{ t('settings.pages.providers.filters.in-app') }}</span>

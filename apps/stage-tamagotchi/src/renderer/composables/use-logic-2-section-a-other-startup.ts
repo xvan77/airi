@@ -10,7 +10,7 @@ import { useProviderStore } from '@proj-airi/stage-ui/stores/providers/provider'
 import { storeToRefs } from 'pinia'
 import { watch } from 'vue'
 
-import { electronLocalLlmStartServer, electronShowChatWindow } from '../../shared/eventa'
+import { electronLocalLlmGetDownloadedModels, electronLocalLlmGetStatus, electronLocalLlmStartServer, electronShowChatWindow } from '../../shared/eventa'
 
 /** How long auto-start waits for llama-server to accept /v1/models after spawn. */
 const LOCAL_LLM_AUTO_START_READY_TIMEOUT_MS = 120_000
@@ -35,6 +35,8 @@ export function useLogic2SectionAOtherStartup(stageReady: Ref<boolean>) {
   const { activeProvider, activeModel } = storeToRefs(consciousnessStore)
   const { ready: cardReady } = storeToRefs(airiCardStore)
   const showChatWindow = useElectronEventaInvoke(electronShowChatWindow)
+  const getDownloadedLocalLlmModels = useElectronEventaInvoke(electronLocalLlmGetDownloadedModels)
+  const getLocalLlmStatus = useElectronEventaInvoke(electronLocalLlmGetStatus)
   const startLocalLlmServer = useElectronEventaInvoke(electronLocalLlmStartServer)
 
   let chatOpened = false
@@ -96,6 +98,18 @@ export function useLogic2SectionAOtherStartup(stageReady: Ref<boolean>) {
 
     localLlmStartInFlight = model
     try {
+      const status = await getLocalLlmStatus()
+      if (status?.state === 'running' && status.activeModel === model) {
+        localLlmStartedForModel = model
+        providersStore.forceProviderConfigured('local-llm')
+        return
+      }
+
+      const downloaded = await getDownloadedLocalLlmModels()
+      if (!Array.isArray(downloaded) || !downloaded.includes(model)) {
+        console.warn(`[Stage] Local LLM model is not on disk yet: ${model}`)
+        return
+      }
       await startLocalLlmServer({ modelId: model })
       const ready = await waitForLocalLlmServerReady({ timeoutMs: LOCAL_LLM_AUTO_START_READY_TIMEOUT_MS })
       if (!ready) {

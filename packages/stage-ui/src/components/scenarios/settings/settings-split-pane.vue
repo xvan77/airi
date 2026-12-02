@@ -136,7 +136,7 @@ const splitterAriaValueNow = computed(() => Math.round(leftPercent.value))
   >
     <div
       :class="[
-        'min-w-0',
+        'min-w-0 overflow-hidden',
         isDesktop ? 'shrink-0' : 'w-full',
       ]"
       :style="leftPaneStyle"

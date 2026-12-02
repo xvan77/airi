@@ -104,6 +104,18 @@ async function refreshPacks(): Promise<void> {
   packs.value = await listWindowsVoicePacks()
 }
 
+async function reloadInstalledVoicesAfterPackInstall(): Promise<void> {
+  const beforeCount = props.installedVoices.length
+  // Windows SAPI often lags DISM. Retry so Ready voices appear without changing provider.
+  for (let attempt = 0; attempt < 6; attempt++) {
+    await speechStore.loadVoicesForProvider('app-local-audio-speech')
+    await refreshPacks()
+    if (props.installedVoices.length > beforeCount)
+      return
+    await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)))
+  }
+}
+
 async function download(packLocale: string): Promise<void> {
   if (downloadingLocale.value)
     return
@@ -114,7 +126,7 @@ async function download(packLocale: string): Promise<void> {
     downloadingLocale.value = ''
     if (result.code === 'ready') {
       await refreshPacks()
-      void speechStore.loadVoicesForProvider('app-local-audio-speech')
+      await reloadInstalledVoicesAfterPackInstall()
       return
     }
     notice.value = result.code === 'cancelled' ? 'cancelled' : 'failed'

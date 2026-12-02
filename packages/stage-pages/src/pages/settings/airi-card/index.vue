@@ -9,7 +9,7 @@ import { useAiriCardStore } from '@proj-airi/stage-ui/stores/modules/airi-card'
 import { Button, Input } from '@proj-airi/ui'
 import { ComboboxSelect } from '@proj-airi/ui/components/form'
 import { storeToRefs } from 'pinia'
-import { computed, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
@@ -34,7 +34,6 @@ const router = useRouter()
 const searchQuery = shallowRef('')
 const sortOption = shallowRef<'nameAsc' | 'nameDesc' | 'recent'>('nameAsc')
 const inputFiles = shallowRef<File[]>([])
-const uploadInput = useTemplateRef<HTMLInputElement>('uploadInput')
 
 interface CardItem {
   id: string
@@ -50,6 +49,18 @@ const pendingDeleteCard = shallowRef<CardItem | undefined>()
 function requestDeleteCard(card: CardItem) {
   pendingDeleteCard.value = card
   deleteDialogOpen.value = true
+}
+
+async function activateCardFromList(card: CardItem) {
+  if (card.id === activeCardId.value)
+    return
+  try {
+    await cardStore.activateCard(card.id)
+  }
+  catch (error) {
+    console.error('Error activating card:', error)
+    toast(t('settings.pages.card.activate_failed'))
+  }
 }
 
 async function confirmDeleteCard(options: { removeLongTermMemories: boolean }) {
@@ -464,7 +475,6 @@ async function handleRestoreDeletedCard(card: DeletedCard) {
     </div>
 
     <input
-      ref="uploadInput"
       type="file"
       accept=".zip"
       :class="['hidden']"
@@ -512,6 +522,7 @@ async function handleRestoreDeletedCard(card: DeletedCard) {
           :model-id="item.displayModelId"
           :sync-state="cardSyncStates[item.id]"
           :deletable="item.id !== 'default'"
+          @activate="activateCardFromList(item)"
           @delete="requestDeleteCard(item)"
         />
 

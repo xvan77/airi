@@ -44,6 +44,8 @@ interface Props {
    * expand/collapse stays visible above the grid scroll area (e.g. onboarding modal).
    */
   fillAvailableHeight?: boolean
+  /** Shorter model cards for tight settings panes such as Hearing. */
+  dense?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -64,6 +66,7 @@ const props = withDefaults(defineProps<Props>(), {
   descriptionCollapsedByDefault: false,
   descriptionToggleLabel: 'Info',
   descriptionCollapseLabel: 'Hide',
+  dense: false,
 })
 
 const emit = defineEmits<{
@@ -163,12 +166,16 @@ const layout = computed(() => {
     scrollContainer = fill ? 'mb-2 flex-shrink-0' : 'mb-2'
   }
 
+  const dense = props.dense
+
   return {
     root: fill ? 'min-h-0 flex flex-1 flex-col' : '',
-    itemsArea: fill ? 'flex min-h-0 flex-1 flex-col gap-2' : 'space-y-2',
+    itemsArea: fill ? 'flex min-h-0 flex-1 flex-col gap-2' : dense ? 'space-y-1' : 'space-y-2',
     gridArea: fill ? 'flex min-h-0 flex-1 flex-col' : '',
     scrollContainer,
-    grid: 'grid grid-cols-1 gap-4 md:grid-cols-[repeat(var(--cols),minmax(0,1fr))]',
+    grid: dense
+      ? 'grid grid-cols-1 gap-2'
+      : 'grid grid-cols-1 gap-4 md:grid-cols-[repeat(var(--cols),minmax(0,1fr))]',
     gridItem: expanded && !fill ? 'snap-start' : '',
     expandWrapper: fill ? 'flex-shrink-0' : '',
   }
@@ -211,7 +218,7 @@ function updateCustomValue(value: string) {
     <!-- Items list with search results info -->
     <div
       :class="[
-        searchable ? 'mt-4' : '',
+        searchable ? (props.dense ? 'mt-2' : 'mt-4') : '',
         layout.itemsArea,
       ]"
     >
@@ -259,6 +266,7 @@ function updateCustomValue(value: string) {
               :description-toggle-label="props.descriptionToggleLabel"
               :description-collapse-label="props.descriptionCollapseLabel"
               :provider-id="props.providerId"
+              :dense="props.dense"
               name="radio-card-detail-many-select"
               :class="layout.gridItem"
               @update:custom-input-value="updateCustomValue($event)"

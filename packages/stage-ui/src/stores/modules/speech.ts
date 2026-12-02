@@ -32,7 +32,7 @@ import { createDefaultAudioConsoleSettings, VIRTUAL_AUDIO_STUDIO_PROVIDER_ID } f
 import { getDefaultKokoroModel, kokoroInferenceStatusIdForSpeechModel } from '../../workers/kokoro/constants'
 import { stripPromptTimePrefix } from '../chat/datetime-prefix'
 import { useProviderConfigStore } from '../providers/config'
-import { useProviderStore } from '../providers/provider'
+import { plainSyncedValue, useProviderStore } from '../providers/provider'
 import { EMPTY_SPEECH_PROVIDER_CONFIG, resolveChatSpeechSelection } from './speech-selection'
 
 function readLegacyAudioConsoleSettings(): Partial<AudioConsoleSettings> {
@@ -543,7 +543,7 @@ export const useSpeechStore = defineStore('speech', () => {
     }
     voiceCatalogIdentities.value = { ...voiceCatalogIdentities.value, [provider]: identity }
     availableVoices.value = { ...availableVoices.value, [provider]: voices }
-    return voices
+    return plainSyncedValue(voices)
   }
 
   // Get voices for a specific provider

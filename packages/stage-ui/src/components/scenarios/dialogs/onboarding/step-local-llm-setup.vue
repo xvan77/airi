@@ -235,6 +235,12 @@ async function handleStartServer(filename: string) {
 
   try {
     isStartingServer.value = true
+    runnerStatus.value = {
+      ...runnerStatus.value,
+      state: 'starting',
+      activeModel: filename,
+      error: undefined,
+    }
     await withLocalLlmSession(async (api) => {
       await api.startServer({ modelId: filename })
     })
@@ -243,6 +249,7 @@ async function handleStartServer(filename: string) {
   }
   catch (error) {
     console.error('[StepLocalLlmSetup] Start server error:', error)
+    await refreshState()
   }
   finally {
     isStartingServer.value = false

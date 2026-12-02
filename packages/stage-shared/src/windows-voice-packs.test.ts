@@ -96,6 +96,22 @@ HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices\\Tokens\\MSTTS_V
     ])
   })
 
+  it('keeps Ready voices visible when the pack is installed but SAPI has not listed them yet', () => {
+    const packs = markWindowsVoicePacks([]).map(pack => (
+      pack.locale === 'en-AU'
+        ? { ...pack, installed: true }
+        : pack
+    ))
+    const catalog = buildWindowsVoiceCatalog(packs, [])
+    const english = filterWindowsVoiceCatalogByZone(catalog, 'english')
+    const australia = english.filter(entry => entry.locale === 'en-AU')
+    expect(australia.map(entry => entry.name)).toEqual([
+      'Microsoft Catherine',
+      'Microsoft James',
+    ])
+    expect(australia.every(entry => entry.installed)).toBe(true)
+  })
+
   it('lists American English voices before other English locales in the English zone', () => {
     const packs = markWindowsVoicePacks([
       { name: 'Microsoft Catherine', lang: 'en-AU' },

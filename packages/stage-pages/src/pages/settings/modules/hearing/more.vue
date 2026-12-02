@@ -63,8 +63,12 @@ const pages = computed(() => [
 </script>
 
 <template>
-  <div :class="['flex', 'flex-col', 'gap-6']">
-    <RippleGrid :items="pages" :columns="{ default: 1, sm: 2 }">
+  <div :class="['flex flex-col gap-2']">
+    <RippleGrid
+      :items="pages"
+      :columns="{ default: 1, sm: 2 }"
+      :class="['!gap-0 [&>.grid]:!gap-2 [&>.grid]:!pb-0']"
+    >
       <template #item="{ item: page }">
         <IconStatusItem
           :data-testid="`hearing-page-${page.id}`"
@@ -77,17 +81,17 @@ const pages = computed(() => [
       </template>
     </RippleGrid>
 
-    <div :class="['grid', 'grid-cols-1', 'gap-6', 'md:grid-cols-2']">
-      <SettingsCard>
-        <h2 :class="['text-lg', 'text-neutral-500', 'md:text-2xl', 'dark:text-neutral-500']">
+    <div :class="['grid grid-cols-1 gap-4 md:grid-cols-2']">
+      <SettingsCard :class="['!gap-3 !px-4 !pb-3 !pt-2']">
+        <h2 :class="['text-lg text-neutral-500 md:text-xl dark:text-neutral-500']">
           {{ t('settings.pages.modules.hearing.sections.section.microphone.title') }}
         </h2>
         <HearingConfig />
       </SettingsCard>
 
-      <SettingsCard>
+      <SettingsCard :class="['!gap-3 !px-4 !pb-3 !pt-2']">
         <div>
-          <h2 :class="['text-lg', 'text-neutral-500', 'md:text-2xl', 'dark:text-neutral-500']">
+          <h2 :class="['text-lg text-neutral-500 md:text-xl dark:text-neutral-500']">
             {{ t('settings.pages.modules.hearing.sections.section.auto-send.title') }}
           </h2>
           <div :class="['text-neutral-400', 'dark:text-neutral-400']">
@@ -198,6 +202,7 @@ meta:
   titleKey: settings.pages.modules.hearing.more.title
   subtitleKey: settings.pages.modules.hearing.title
   icon: i-solar:settings-bold-duotone
+  settingsHeaderDensity: compact
   stageTransition:
     name: slide
 </route>

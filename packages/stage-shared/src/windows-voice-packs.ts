@@ -125,8 +125,19 @@ export function buildWindowsVoiceCatalog(
         })
         continue
       }
-      if (pack.installed)
+      // NOTICE:
+      // Windows can mark a voice pack installed before SAPI lists the voice.
+      // Skipping here hid Ready voices until the user changed provider.
+      // Remove when getVoices always reflects a fresh DISM install immediately.
+      if (pack.installed) {
+        entries.push({
+          id: catalogVoiceId(shortName),
+          name: catalogVoiceId(shortName),
+          locale: pack.locale,
+          installed: true,
+        })
         continue
+      }
       entries.push({
         id: catalogVoiceId(shortName),
         name: catalogVoiceId(shortName),

@@ -31,6 +31,7 @@ import {
   writePersistedCloudModelCatalog,
 } from '../../libs/model-catalog/cloud-cache-storage'
 import { isPromptApiSupportedHost } from '../../libs/prompt-api-runtime'
+import { isProviderAuthError } from '../../libs/provider-auth-error'
 import {
   getProviderValidationIntervalMs,
   getValidatorsOfProvider,
@@ -76,6 +77,43 @@ export interface ProviderRuntimeState {
 /** Stable fallback for reactive consumers when a provider has no cached catalog. */
 const emptyProviderModels: ModelInfo[] = []
 Object.freeze(emptyProviderModels)
+
+/**
+ * Synced actions copy their return value with structuredClone.
+ * A reactive array fails that copy, so callers must receive a plain value.
+ */
+export function plainSyncedValue<T>(value: T, seen = new WeakMap<object, unknown>()): T {
+  if (value === null || typeof value !== 'object')
+    return value
+
+  const raw = toRaw(value)
+  if (typeof raw === 'function')
+    return undefined as T
+
+  const cached = seen.get(raw)
+  if (cached)
+    return cached as T
+
+  if (Array.isArray(raw)) {
+    const copy: unknown[] = []
+    seen.set(raw, copy)
+    for (const item of raw)
+      copy.push(plainSyncedValue(item, seen))
+    return copy as T
+  }
+
+  if (raw instanceof Date)
+    return new Date(raw.getTime()) as T
+
+  const copy: Record<string, unknown> = {}
+  seen.set(raw, copy)
+  for (const [key, entry] of Object.entries(raw)) {
+    if (typeof entry === 'function')
+      continue
+    copy[key] = plainSyncedValue(entry, seen)
+  }
+  return copy as T
+}
 
 // Only the provider data plane crosses renderer boundaries. Async derived refs
 // stay in useProviderStore and recompute locally instead of being patched as
@@ -225,6 +263,12 @@ export const useProviderStore = defineStore('provider', () => {
 
   function unmarkProviderAdded(providerId: string) {
     providerConfigStore.unmarkProviderAdded(providerId)
+  }
+
+  /** Failed checks must leave module strips. Clear the sticky added flag too. */
+  function markProviderInvalid(providerId: string) {
+    providerConfigStore.setProviderStatus(providerId, 'invalid')
+    unmarkProviderAdded(providerId)
   }
 
   function findProviderDefinition(providerId: string) {
@@ -393,7 +437,10 @@ export const useProviderStore = defineStore('provider', () => {
     }
 
     const runValidation = async () => {
-      providerConfigStore.setProviderStatus(providerId, 'validating')
+      // Keep a working provider listed while a background recheck runs.
+      // Limbo providers (clicked once, never configured) use validating and stay off the strip.
+      if (configuredProvider?.status !== 'configured')
+        providerConfigStore.setProviderStatus(providerId, 'validating')
 
       // PITFALL: Please consider skip chat ping check during automatic/background validation,
       // since this can consume API tokens and may only be triggered
@@ -405,20 +452,24 @@ export const useProviderStore = defineStore('provider', () => {
         })
       }
       catch (error) {
-        providerConfigStore.setProviderStatus(providerId, 'invalid')
+        markProviderInvalid(providerId)
         throw error
       }
 
       if (providerRuntimeState.value[providerId]) {
         providerRuntimeState.value[providerId].validatedCredentialHash = configString
         const pendingSpeechPing = validationResult.valid && await hasSpeechCredentialPing(providerId)
-        providerConfigStore.setProviderStatus(
-          providerId,
-          validationResult.valid && !pendingSpeechPing ? 'configured' : 'invalid',
-        )
-        // Auto-mark Web Speech API as added if valid and available
-        if (validationResult.valid && !pendingSpeechPing && ['browser-web-speech-api', 'player2'].includes(providerId)) {
-          markProviderAdded(providerId)
+        if (validationResult.valid && !pendingSpeechPing) {
+          providerConfigStore.setProviderStatus(providerId, 'configured')
+          // Auto-mark Web Speech API as added if valid and available
+          if (['browser-web-speech-api', 'player2'].includes(providerId))
+            markProviderAdded(providerId)
+        }
+        else if (!validationResult.valid) {
+          markProviderInvalid(providerId)
+        }
+        else {
+          providerConfigStore.setProviderStatus(providerId, 'invalid')
         }
       }
 
@@ -507,12 +558,17 @@ export const useProviderStore = defineStore('provider', () => {
 
       if (!shouldListProvider(providerId))
         continue
+      // Do not keep poking limbo providers. Rechecks set validating and flash the strip.
+      if (providerConfigStore.providers[providerId]?.status === 'invalid')
+        continue
 
       if (providerRevalidationLoops.has(providerId)) {
         continue
       }
 
       const loop = useIntervalFn(() => {
+        if (providerConfigStore.providers[providerId]?.status === 'invalid')
+          return
         void useProviderStore().validateProvider(providerId, { force: true })
       }, intervalMs, { immediate: false, immediateCallback: false })
       loop.resume()
@@ -529,10 +585,13 @@ export const useProviderStore = defineStore('provider', () => {
         try {
           initializeProviderRuntimeState(providerId)
           const isValid = await validateProvider(providerId)
-          providerConfigStore.setProviderStatus(providerId, isValid ? 'configured' : 'invalid')
+          if (isValid)
+            providerConfigStore.setProviderStatus(providerId, 'configured')
+          else
+            markProviderInvalid(providerId)
         }
         catch {
-          providerConfigStore.setProviderStatus(providerId, 'invalid')
+          markProviderInvalid(providerId)
         }
       }))
   }
@@ -746,7 +805,7 @@ export const useProviderStore = defineStore('provider', () => {
         const voices = await listVoices(config, provider, model, controller?.signal)
         if (sessionEpoch !== undefined && sessionEpoch !== voiceSessionEpoch)
           return undefined
-        return voices
+        return voices === undefined ? undefined : plainSyncedValue(voices)
       }
       catch (error) {
         // An expired session's 401 must not replace the new session's catalog error.
@@ -998,10 +1057,10 @@ export const useProviderStore = defineStore('provider', () => {
     }
 
     if (cacheIsFresh && cachedSnapshot) {
-      return {
+      return plainSyncedValue({
         models: providerRuntimeState.value[providerId]?.models ?? [],
         defaultModel: cachedSnapshot.cached.defaultModel ?? null,
-      }
+      })
     }
 
     try {
@@ -1028,17 +1087,25 @@ export const useProviderStore = defineStore('provider', () => {
 
       const result = commitProviderModelCatalog(providerId, normalizedModels, catalog)
       if (result)
-        return result
+        return plainSyncedValue(result)
 
       return { models: [] }
     }
     catch (error) {
-      if (cachedSnapshot?.cached.models.length) {
+      const modelError = collectChatProviderErrorDetail(error, errorMessageFrom(error) ?? 'Unknown error')
+
+      // Consciousness removes a bad key after validation. Vision often keeps a
+      // stale configured status, then shows this 401. Match Consciousness: a
+      // failed auth during model list must leave the module strip.
+      if (isProviderAuthError(modelError))
+        markProviderInvalid(providerId)
+
+      if (cachedSnapshot?.cached.models.length && !isProviderAuthError(modelError)) {
         console.warn(`Using cached model catalog for ${providerId} after refresh failed`, error)
-        return {
+        return plainSyncedValue({
           models: providerRuntimeState.value[providerId]?.models ?? [],
           defaultModel: cachedSnapshot.cached.defaultModel ?? null,
-        }
+        })
       }
 
       console.error(`Error fetching models for ${providerId}:`, error)
@@ -1049,10 +1116,11 @@ export const useProviderStore = defineStore('provider', () => {
           [providerId]: {
             ...currentRuntimeState,
             modelStatus: 'error',
-            modelError: collectChatProviderErrorDetail(error, errorMessageFrom(error) ?? 'Unknown error'),
+            modelError,
           },
         }
       }
+
       const lastKnownAvailable = providerAvailabilityOverrides.value[providerId]
         ?? (providerConfigStore.configuredProviders[providerId] ? true : undefined)
       return { models: [], lastKnownAvailable }
@@ -1378,7 +1446,16 @@ export const useProviderStore = defineStore('provider', () => {
   }
 
   function isModuleListedUserProvider(providerId: string) {
-    return providerConfiguredBy(providerId) !== 'authentication' && shouldListProvider(providerId)
+    if (providerConfiguredBy(providerId) === 'authentication')
+      return false
+    if (!shouldListProvider(providerId))
+      return false
+
+    // Failed validation unmarks the provider, but a typed key can keep the
+    // config dirty. Keep invalid and still-checking limbo providers out of
+    // Consciousness, Speech, Hearing, and Vision until they are configured.
+    const status = providerConfigStore.providers[providerId]?.status
+    return status !== 'invalid' && status !== 'validating'
   }
 
   // Authentication-owned providers need a configured record and a session.

@@ -58,11 +58,13 @@ const favorites = useLocalStorage<FavoriteModel[]>('airi:chat-model-favorites', 
 const deletedKeys = useLocalStorage<string[]>('airi:chat-model-deleted-keys', [])
 
 const electronLocalLlmGetStatus = defineInvokeEventa<LocalLlmServerStatus>('eventa:invoke:electron:local-llm:get-status')
+const electronLocalLlmGetDownloadedModels = defineInvokeEventa<string[]>('eventa:invoke:electron:local-llm:get-downloaded-models')
 const electronLocalLlmStartServer = defineInvokeEventa<void, { modelId: string }>('eventa:invoke:electron:local-llm:start-server')
 const electronLocalLlmStopServer = defineInvokeEventa<void>('eventa:invoke:electron:local-llm:stop-server')
 
 const localLlmStatus = ref<LocalLlmServerStatus | null>(null)
 const isStartingServer = ref(false)
+let pendingLocalLlmStartModel: string | undefined
 let localLlmPollInterval: ReturnType<typeof setInterval> | null = null
 
 const isLlmActive = computed(() => {
@@ -92,18 +94,31 @@ async function updateLocalLlmStatus() {
 }
 
 async function handleStartServer() {
-  if (typeof window === 'undefined' || isStartingServer.value || !activeModel.value)
+  if (typeof window === 'undefined' || !activeModel.value)
     return
+  const modelId = activeModel.value
+  if (isStartingServer.value) {
+    // User switched models while a start was in flight — queue this start after.
+    pendingLocalLlmStartModel = modelId
+    return
+  }
   const session = openTamagotchiEventaSession()
   if (!session)
     return
   try {
     isStartingServer.value = true
+    pendingLocalLlmStartModel = undefined
+    const getDownloaded = defineInvoke(session.context, electronLocalLlmGetDownloadedModels)
+    const downloaded = await getDownloaded()
+    if (!downloaded.includes(modelId)) {
+      console.warn(`[ChatBrainPopover] Local LLM model is not on disk yet: ${modelId}`)
+      return
+    }
     if (localLlmStatus.value) {
       localLlmStatus.value.state = 'starting'
     }
     const startServer = defineInvoke(session.context, electronLocalLlmStartServer)
-    await startServer({ modelId: activeModel.value })
+    await startServer({ modelId })
     providersStore.forceProviderConfigured('local-llm')
     await updateLocalLlmStatus()
     await providersStore.fetchModelsForProvider('local-llm')
@@ -115,6 +130,10 @@ async function handleStartServer() {
   finally {
     isStartingServer.value = false
     session.dispose()
+    const queued = pendingLocalLlmStartModel
+    pendingLocalLlmStartModel = undefined
+    if (queued && activeProvider.value === 'local-llm' && activeModel.value === queued)
+      await handleStartServer()
   }
 }
 
@@ -286,10 +305,6 @@ function handleRemoveRecentFromFavorites(entry: ChatModelRecentEntry) {
   const favorite = findFavoriteForRecent(entry)
   if (favorite)
     handleDeleteFavorite(favorite)
-}
-
-function handleToggleFavoriteStar(fav: FavoriteModel) {
-  handleDeleteFavorite(fav)
 }
 
 function formatRecentSubtitle(entry: ChatModelRecentEntry) {
@@ -505,7 +520,7 @@ function handleGoToSettings() {
                   type="button"
                   class="i-solar:star-bold shrink-0 text-sm text-primary-500 transition-all hover:text-primary-600"
                   title="Remove from favorites"
-                  @click.stop="handleToggleFavoriteStar(fav)"
+                  @click.stop="handleDeleteFavorite(fav)"
                 />
                 <div class="flex flex-col overflow-hidden">
                   <span class="truncate text-xs text-neutral-800 font-semibold dark:text-neutral-200">

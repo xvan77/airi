@@ -1,17 +1,26 @@
 <script setup lang="ts">
-import type { CardFromTextMemoryImport, CompiledCharacterCard } from '@proj-airi/stage-ui/services/airi-card-from-text'
+import type {
+  CardCompileComplexity,
+  CardFromTextMemoryImport,
+  CompiledCharacterCard,
+} from '@proj-airi/stage-ui/services/airi-card-from-text'
 
 import { Alert } from '@proj-airi/stage-ui/components'
 import { useAiriCardFromText } from '@proj-airi/stage-ui/composables/use-airi-card-from-text'
 import {
+  AIRI_CARD_FROM_TEXT_COMPLEXITY_STORAGE_KEY,
   AIRI_CARD_FROM_TEXT_MAX_INPUT,
+  AIRI_CARD_FROM_TEXT_SOURCE_STORAGE_KEY,
   AIRI_CARD_FROM_TEXT_STORAGE_KEY,
+  CARD_COMPILE_COMPLEXITY_OPTIONS,
+  DEFAULT_CARD_COMPILE_COMPLEXITY,
   encodeCardFromTextPendingDraft,
   memoryEntriesFromCompiledCard,
 } from '@proj-airi/stage-ui/services/airi-card-from-text'
 import { memoryEntryGroceryLabel } from '@proj-airi/stage-ui/services/airi-card-from-text-memory'
 import { readCharacterMaterialFile } from '@proj-airi/stage-ui/services/character-material-file'
 import { Button, FieldInput, GhostButton } from '@proj-airi/ui'
+import { useSessionStorage } from '@vueuse/core'
 import { computed, shallowRef, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -21,15 +30,33 @@ const { t } = useI18n()
 const router = useRouter()
 const {
   compiling,
+  progressPercent,
   error,
   configured,
   activeProvider,
   activeModel,
   compileFromText,
+  cancelCompile,
   toCardDraft,
 } = useAiriCardFromText()
 
-const sourceText = shallowRef('')
+function readStoredComplexity(raw: unknown): CardCompileComplexity {
+  if (typeof raw === 'string' && (CARD_COMPILE_COMPLEXITY_OPTIONS as readonly string[]).includes(raw))
+    return raw as CardCompileComplexity
+  return DEFAULT_CARD_COMPILE_COMPLEXITY
+}
+
+const sourceText = useSessionStorage(AIRI_CARD_FROM_TEXT_SOURCE_STORAGE_KEY, '')
+const complexity = useSessionStorage<CardCompileComplexity>(
+  AIRI_CARD_FROM_TEXT_COMPLEXITY_STORAGE_KEY,
+  DEFAULT_CARD_COMPILE_COMPLEXITY,
+  {
+    serializer: {
+      read: value => readStoredComplexity(value),
+      write: value => value,
+    },
+  },
+)
 const compiled = shallowRef<CompiledCharacterCard | undefined>()
 const uploadInput = useTemplateRef<HTMLInputElement>('uploadInput')
 
@@ -47,6 +74,14 @@ const canGenerate = computed(() => {
     && !compiling.value
 })
 
+const showCompileRecovery = computed(() => {
+  if (!error.value)
+    return false
+  return error.value !== 'too_short'
+    && error.value !== 'too_long'
+    && error.value !== 'no_consciousness'
+})
+
 const errorMessage = computed(() => {
   if (!error.value)
     return ''
@@ -61,9 +96,14 @@ const errorMessage = computed(() => {
 
 async function handleGenerate() {
   compiled.value = undefined
-  const result = await compileFromText(sourceText.value)
+  const result = await compileFromText(sourceText.value, complexity.value)
   if (result)
     compiled.value = result
+}
+
+async function handleRetrySimple() {
+  complexity.value = 'simple'
+  await handleGenerate()
 }
 
 function handleBack() {
@@ -83,6 +123,8 @@ function continueToEditor(memoryImport: CardFromTextMemoryImport) {
     memoryImport,
   })
   sessionStorage.setItem(AIRI_CARD_FROM_TEXT_STORAGE_KEY, payload)
+  sourceText.value = ''
+  complexity.value = DEFAULT_CARD_COMPILE_COMPLEXITY
   void router.push('/settings/airi-card/new')
 }
 
@@ -111,7 +153,7 @@ async function handleUploadTxt(event: Event) {
 </script>
 
 <template>
-  <div :class="['mx-auto flex max-w-3xl flex-col gap-6 p-4 md:p-8']">
+  <div :class="['mx-auto flex max-w-3xl flex-col gap-4 p-4 md:p-6']">
     <div :class="['flex flex-wrap items-center gap-3']">
       <GhostButton icon="i-solar:arrow-left-line-duotone" :label="t('settings.pages.card.back')" @click="handleBack" />
       <h1 :class="['text-lg font-semibold text-neutral-800 dark:text-neutral-100']">
@@ -119,25 +161,68 @@ async function handleUploadTxt(event: Event) {
       </h1>
     </div>
 
-    <p :class="['text-sm text-neutral-600 dark:text-neutral-400']">
-      {{ t('settings.pages.card.creation.from_text.description') }}
-    </p>
+    <div :class="['flex flex-col gap-2']">
+      <p :class="['text-sm text-neutral-600 dark:text-neutral-400']">
+        {{ t('settings.pages.card.creation.from_text.description') }}
+      </p>
 
-    <Alert v-if="!configured" type="warning">
-      <template #title>
-        {{ t('settings.pages.card.creation.from_text.errors.no_consciousness') }}
-      </template>
-      <template #content>
-        <Button
-          variant="secondary"
-          :label="t('settings.pages.card.creation.from_text.open_consciousness')"
-          @click="handleOpenConsciousness"
-        />
-      </template>
-    </Alert>
+      <Alert type="warning">
+        <template #title>
+          {{ t('settings.pages.card.creation.from_text.model_warning_title') }}
+        </template>
+        <template #content>
+          <p :class="['text-sm leading-relaxed']">
+            {{ t('settings.pages.card.creation.from_text.model_warning') }}
+          </p>
+        </template>
+      </Alert>
 
-    <div v-else :class="['text-xs text-neutral-500 dark:text-neutral-400']">
-      {{ t('settings.pages.card.creation.from_text.using_model', { provider: activeProvider, model: activeModel }) }}
+      <Alert v-if="!configured" type="warning">
+        <template #title>
+          {{ t('settings.pages.card.creation.from_text.errors.no_consciousness') }}
+        </template>
+        <template #content>
+          <Button
+            variant="secondary"
+            :label="t('settings.pages.card.creation.from_text.open_consciousness')"
+            @click="handleOpenConsciousness"
+          />
+        </template>
+      </Alert>
+
+      <div v-else :class="['flex flex-col gap-3']">
+        <div :class="['flex flex-wrap items-center gap-2']">
+          <div :class="['text-xs text-neutral-500 dark:text-neutral-400']">
+            {{ t('settings.pages.card.creation.from_text.using_model', { provider: activeProvider, model: activeModel }) }}
+          </div>
+          <Button
+            variant="primary"
+            color="primary"
+            size="sm"
+            :label="t('settings.pages.card.creation.from_text.change_model')"
+            @click="handleOpenConsciousness"
+          />
+        </div>
+        <div :class="['flex flex-col gap-2']">
+          <span :class="['text-xs font-medium text-neutral-700 dark:text-neutral-200']">
+            {{ t('settings.pages.card.creation.from_text.complexity_label') }}
+          </span>
+          <div :class="['flex flex-wrap gap-2']">
+            <Button
+              v-for="option in CARD_COMPILE_COMPLEXITY_OPTIONS"
+              :key="option"
+              :variant="complexity === option ? 'primary' : 'secondary'"
+              :color="complexity === option ? 'primary' : undefined"
+              :label="t(`settings.pages.card.creation.from_text.complexity.${option}`)"
+              :disabled="compiling"
+              @click="complexity = option"
+            />
+          </div>
+          <p :class="['text-xs text-neutral-500 dark:text-neutral-400']">
+            {{ t('settings.pages.card.creation.from_text.complexity_memory_note') }}
+          </p>
+        </div>
+      </div>
     </div>
 
     <FieldInput
@@ -152,11 +237,12 @@ async function handleUploadTxt(event: Event) {
       <span :class="['text-xs text-neutral-500 dark:text-neutral-400']">
         {{ t('settings.pages.card.creation.from_text.character_count', { count: characterCount, max: AIRI_CARD_FROM_TEXT_MAX_INPUT }) }}
       </span>
-      <div :class="['flex flex-wrap gap-2']">
+      <div :class="['flex flex-wrap items-center gap-2']">
         <Button
           variant="secondary"
           icon="i-solar:upload-square-line-duotone"
           :label="t('settings.pages.card.creation.from_text.upload_txt')"
+          :disabled="compiling"
           @click="uploadInput?.click()"
         />
         <Button
@@ -168,6 +254,28 @@ async function handleUploadTxt(event: Event) {
           :loading="compiling"
           @click="handleGenerate"
         />
+        <div
+          v-if="compiling"
+          :class="[
+            'flex w-max max-w-full shrink-0 items-center gap-2 rounded-full border px-2.5 py-1 text-sm font-medium whitespace-nowrap',
+            'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+          ]"
+        >
+          <div :class="['i-solar:refresh-line-duotone shrink-0 animate-spin text-sm']" />
+          <span>{{ t('settings.pages.card.creation.from_text.creating_card', { progress: progressPercent }) }}</span>
+        </div>
+        <button
+          v-if="compiling"
+          type="button"
+          :class="[
+            'shrink-0 border border-red-500/25 rounded-full bg-red-500/10 px-2.5 py-1',
+            'text-sm text-red-600 font-medium transition-colors',
+            'hover:bg-red-500/15 dark:text-red-300',
+          ]"
+          @click="cancelCompile"
+        >
+          {{ t('settings.pages.card.creation.from_text.cancel') }}
+        </button>
       </div>
       <input
         ref="uploadInput"
@@ -181,6 +289,23 @@ async function handleUploadTxt(event: Event) {
     <Alert v-if="errorMessage" type="error">
       <template #title>
         {{ errorMessage }}
+      </template>
+      <template v-if="showCompileRecovery" #content>
+        <div :class="['flex flex-wrap gap-2 pt-1']">
+          <Button
+            variant="secondary"
+            :label="t('settings.pages.card.creation.from_text.change_model')"
+            @click="handleOpenConsciousness"
+          />
+          <Button
+            v-if="complexity !== 'simple'"
+            variant="secondary"
+            :label="t('settings.pages.card.creation.from_text.retry_simple')"
+            :disabled="!canGenerate"
+            :loading="compiling"
+            @click="handleRetrySimple"
+          />
+        </div>
       </template>
     </Alert>
 

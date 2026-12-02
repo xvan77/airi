@@ -107,15 +107,15 @@ dialogs:
       continueBlocked: Run a model to continue
       serverRunReminder: >-
         Friendly reminder: Local models need to be run before you can use them.
-        That is why you see "starting" or "server starting" on screen. You must
-        run the server each time you start the app. To avoid extra troubles,
-        however, you can always start the server from the consciousness button (brain
-        icon) on the chat screen.
+        That is why you see "starting" or "server starting" on screen. Usually,
+        there is a system that starts them automatically; but if that failed for
+        some reason, you can start them from the brain icon in chat or directly
+        on the consciousness page.
     localChatTtsOffer:
       title: Ready to chat
       lead: We will open a chat window so you can talk to the AI.
       ttsPrompt: >-
-        You can turn on lightweight local text-to-speech (TTS). It is fast and works
+        You can turn on lightweight local text-to-speech (TTS) if you want. It is fast and works
         well for quick tests.
       ttsNote: >-
         (You can still set up another speech provider later in Settings if you want other
@@ -540,6 +540,7 @@ pages:
     active: Active
     active_badge: Currently Active
     activation_notice: Switched to {name}. The current conversation now uses this character.
+    activate_failed: Could not activate this card.
     cancel: Cancel action
     save: Save changes
     save_and_activate: Save and activate
@@ -671,8 +672,26 @@ pages:
         title: Create card from text
         short_action: From text
         description: >-
-          Paste notes from a wiki, a document, or your own writing. AIRI uses your
-          consciousness model once to build a compact system prompt for chat.
+          Paste notes from a wiki, a document, or write your own text in the box
+          below. AIRI uses your consciousness model once to build a compact system
+          prompt for chat.
+        model_warning_title: Model size and long text
+        model_warning: >-
+          Card compile needs a model that returns complete, valid JSON data. Very
+          small or free 1–2B models often fail on long text. For this cases, use
+          about 3B+ local parameters, or a normal cloud chat model. If generate
+          fails, shorten the text, pick another mode, or change the consciousness
+          model.
+        complexity_label: 'Creator options:'
+        complexity_memory_note: >-
+          Note: Medium and Full move some text into long-term memory entries.
+          Simple does not.
+        complexity:
+          simple: Simple
+          medium: Medium
+          complex: Full
+        creating_card: 'Creating card {progress}%'
+        cancel: Cancel
         source_label: Character material
         source_description: At least 50 characters. Paste works. You can also upload .txt, .md, or .docx.
         character_count: '{count} / {max} characters'
@@ -696,7 +715,9 @@ pages:
         saved_toast: 'Added {count} memory entries for this card.'
         continue_editor: Review in full editor
         open_consciousness: Open consciousness settings
-        using_model: 'Compiler uses {provider} / {model}.'
+        change_model: Change model
+        retry_simple: Retry with Simple
+        using_model: 'Compiler will use the following selected model: "{model}"'
         errors:
           too_short: Add more text before you generate (at least 50 characters).
           too_long: Text is too long. Shorten it or split it into parts.
@@ -707,6 +728,8 @@ pages:
             Old .doc files are not supported here. In Word, use Save As and pick .docx, or paste the text.
     delete_from_list: Delete card
     delete_from_list_aria: 'Delete card {name}'
+    activate_from_list: Use this card
+    activate_from_list_aria: 'Use this card: {name}'
     deleted_toast: 'Deleted "{name}".'
     delete_failed: Could not delete this card.
     modules: Modules
@@ -947,6 +970,8 @@ pages:
       model_catalog:
         description_show: More info
         description_hide: Hide
+        filters_hide: Hide filters
+        filters_show: Show filters
         limited_tier_note: >-
           Note: Limited is a tier where you can use the model for free until the provider quota for that model is reached. On Groq this matches the Free plan rate limits on each model.
         filters:
